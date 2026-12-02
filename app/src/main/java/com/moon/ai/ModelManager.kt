@@ -4,52 +4,64 @@ import android.content.Context
 import java.io.File
 
 /**
- * Everything about the model file.
+ * The model file on this phone.
  *
- * TEST MODEL (2026-11-25): Gemma 3 1B IT, int4, LiteRT-LM format —
- * the small model the user asked for to test with before the big
- * one returns. Repo: litert-community/Gemma3-1B-IT (Hugging Face),
- * the community conversion of google/gemma-3-1b-it — the same repo
- * Google's own AI Edge Gallery app ships for this model. It is NOT
- * gated, so no token or license acceptance is needed to download.
- * Size verified 2026-11-25 via the Hugging Face API tree listing
- * (584,417,280 bytes) and Google's Edge Gallery allowlist; the
- * SHA-256 below is as listed for this file (the app checks size,
- * not SHA). The big model (Gemma 3n E2B, google/gemma-3n-E2B-it-
- * litert-lm, 3,655,827,456 bytes, SHA-256 2ed7bc3a0026c93d5b8a4544b3
- * 52d9d00cd66ff0bac3ef6a20ac3d2cba4010d6) comes back later — it IS
- * gated and needs the Gemma license accepted + a token.
+ * Cortex ships with NO model inside the APK and downloads nothing:
+ * the user adds a Google offline model file (.litertlm, e.g. a Gemma
+ * build) from the phone's file picker. The picked file is copied into
+ * filesDir/models/ and its name is remembered in prefs. Only one
+ * model is kept — adding a new one deletes the old one.
  */
 object ModelManager {
-    const val MODEL_URL =
-        "https://huggingface.co/litert-community/Gemma3-1B-IT/resolve/main/gemma3-1b-it-int4.litertlm"
-    const val MODEL_FILE_NAME = "gemma3-1b-it-int4.litertlm"
-    const val MODEL_DISPLAY_NAME = "Gemma 3 1B"
-    const val EXPECTED_SIZE_BYTES = 584_417_280L // about 557 MB
-    const val EXPECTED_SHA256 =
-        "1325ae366d31950f137c9c357b9fa89448b176d76998180c08ceaca78bba98be"
+
+    fun modelsDir(context: Context): File = File(context.filesDir, "models")
 
     /**
-     * The model file bundled inside the APK (assets/models/…). The
-     * GitHub Actions workflow downloads it from a public mirror at
-     * build time — it is NOT committed to the repo. On first launch
-     * the app copies it to internal storage, so the app is ready to
-     * use with no download, token or license step. If the asset is
-     * missing (a build without the workflow step), the app falls
-     * back to the download flow using MODEL_URL.
+     * The active model file, or null when no model has been added.
+     *
+     * If no name is saved in prefs but a .litertlm file already sits
+     * in filesDir/models/ (left there by the old bundled-model
+     * version), that file is adopted as the active model.
      */
-    const val BUNDLED_ASSET_PATH = "models/gemma3-1b-it-int4.litertlm"
-
-    fun modelFile(context: Context): File =
-        File(File(context.filesDir, "models"), MODEL_FILE_NAME)
-
-    fun isModelReady(context: Context): Boolean {
-        val f = modelFile(context)
-        return f.exists() && f.length() == EXPECTED_SIZE_BYTES
+    fun activeModelFile(context: Context): File? {
+        val dir = modelsDir(context)
+        val savedName = Prefs.getActiveModelName(context)
+        if (!savedName.isNullOrBlank()) {
+            val saved = File(dir, savedName)
+            if (saved.isFile && saved.length() > 0) return saved
+            Prefs.clearActiveModelName(context)
+        }
+        val found = dir.listFiles()
+            ?.filter { it.isFile && it.length() > 0 && isModelFileName(it.name) }
+            ?.maxByOrNull { it.lastModified() }
+        if (found != null) {
+            Prefs.saveActiveModelName(context, found.name)
+        }
+        return found
     }
 
-    fun downloadedBytes(context: Context): Long {
-        val f = modelFile(context)
-        return if (f.exists()) f.length() else 0L
+    fun isModelFileName(name: String): Boolean =
+        name.lowercase().endsWith(".litertlm")
+
+    /** Deletes every model file in the models folder. */
+    fun deleteAllModels(context: Context) {
+        modelsDir(context).listFiles()
+            ?.filter { it.isFile && isModelFileName(it.name) }
+            ?.forEach { it.delete() }
+        Prefs.clearActiveModelName(context)
+    }
+
+    /** Short human-readable size, e.g. "557 MB" or "3.4 GB". */
+    fun formatSize(bytes: Long): String {
+        if (bytes < 1024) return "$bytes B"
+        val units = arrayOf("KB", "MB", "GB", "TB")
+        var value = bytes.toDouble()
+        var unit = -1
+        while (value >= 1024 && unit < units.size - 1) {
+            value /= 1024
+            unit++
+        }
+        return if (value >= 100) "%.0f %s".format(value, units[unit])
+        else "%.1f %s".format(value, units[unit])
     }
 }

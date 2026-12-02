@@ -11,28 +11,12 @@ android {
         applicationId "com.moon.ai"
         minSdk 26
         targetSdk 34
-        versionCode 6
-        versionName "1.0.5"
+        versionCode 7
+        versionName "2.0"
 
-        // Built-in Hugging Face token, injected at build time from the
-        // HF_TOKEN environment variable (GitHub Actions secret). Empty
-        // when the build runs without it — then the user must paste
-        // their own token in Settings. HF tokens only contain letters,
-        // digits and underscore, so plain quoting is safe here.
-        buildConfigField 'String', 'DEFAULT_HF_TOKEN',
-            '"' + (System.getenv('HF_TOKEN') ?: '') + '"'
     }
 
-    buildFeatures {
-        buildConfig = true
-    }
 
-    // The bundled model file is already quantized data: compressing
-    // it in the APK would save almost nothing and only slow down
-    // the first-launch copy. Store it uncompressed.
-    aaptOptions {
-        noCompress 'litertlm'
-    }
 
     buildTypes {
         debug {
@@ -63,7 +47,7 @@ dependencies {
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
     implementation 'com.google.android.material:material:1.11.0'
 
-    // LiteRT-LM — on-device LLM inference (Gemma 3n E2B, .litertlm).
+    // LiteRT-LM — on-device LLM inference (.litertlm models added by the user).
     // Pinned to 0.10.2 (Apr 2026 stable). latest.release resolved to
     // 0.20.0, whose classes are Java 25 bytecode (major version 69) that
     // AGP 8.5.2's R8 cannot dex ("Unsupported class file major version

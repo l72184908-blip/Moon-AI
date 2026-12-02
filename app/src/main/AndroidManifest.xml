@@ -1,17 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Needed only to DOWNLOAD the model on first launch.
-         Chatting itself works fully offline. -->
-    <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- No permissions: Cortex downloads nothing and chats fully
+         offline. The model file is added from the file picker. -->
 
     <application
         android:name=".MoonAiApp"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:label="Moon AI"
+        android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.MoonAI"
         android:largeHeap="true">

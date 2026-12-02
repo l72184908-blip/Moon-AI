@@ -36,7 +36,7 @@ class LlmEngine(private val context: Context) {
     // on its own. Verified against the 0.10.2 AAR (javap).
     private fun buildConversationConfig() = ConversationConfig(
         systemInstruction = Contents.of(
-            "You are Moon AI, a helpful offline assistant. " +
+            "You are Cortex, a helpful offline assistant. " +
                 "Answer clearly and concisely."
         ),
         samplerConfig = SamplerConfig(topK = 40, topP = 0.95, temperature = 0.7)

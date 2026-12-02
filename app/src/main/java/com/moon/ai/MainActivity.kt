@@ -1,9 +1,6 @@
 package com.moon.ai
 
-import android.content.Context
 import android.content.Intent
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.view.Menu
 import android.view.MenuItem
@@ -22,7 +19,6 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
@@ -30,30 +26,42 @@ class MainActivity : AppCompatActivity() {
     private val viewModel: ChatViewModel by viewModels()
     private lateinit var adapter: ChatAdapter
     private lateinit var chatList: RecyclerView
+    private lateinit var inputRow: View
     private lateinit var inputText: EditText
     private lateinit var sendButton: Button
     private lateinit var statusText: TextView
-    private lateinit var downloadButton: Button
-    private lateinit var downloadNote: TextView
-    private lateinit var downloadProgress: ProgressBar
+    private lateinit var addProgress: ProgressBar
+    private lateinit var addModelPanel: View
+    private lateinit var addModelButton: Button
+    private lateinit var addModelError: TextView
 
     private val settingsLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             if (result.resultCode == RESULT_OK) viewModel.refreshModelState()
         }
 
+    // The phone's file picker. Type */* on purpose: .litertlm has no
+    // registered MIME type, so the file is validated by name instead.
+    private val modelPicker =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) viewModel.addModel(uri)
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Prefs.clearLegacyToken(this)
         setContentView(R.layout.activity_main)
         setSupportActionBar(findViewById(R.id.toolbar))
 
         chatList = findViewById(R.id.chatList)
+        inputRow = findViewById(R.id.inputRow)
         inputText = findViewById(R.id.inputText)
         sendButton = findViewById(R.id.sendButton)
         statusText = findViewById(R.id.statusText)
-        downloadButton = findViewById(R.id.downloadButton)
-        downloadNote = findViewById(R.id.downloadNote)
-        downloadProgress = findViewById(R.id.downloadProgress)
+        addProgress = findViewById(R.id.addProgress)
+        addModelPanel = findViewById(R.id.addModelPanel)
+        addModelButton = findViewById(R.id.addModelButton)
+        addModelError = findViewById(R.id.addModelError)
 
         adapter = ChatAdapter()
         chatList.layoutManager = LinearLayoutManager(this).apply { stackFromEnd = false }
@@ -68,7 +76,9 @@ class MainActivity : AppCompatActivity() {
                 false
             }
         }
-        downloadButton.setOnClickListener { onDownloadClicked() }
+        addModelButton.setOnClickListener {
+            modelPicker.launch(arrayOf("*/*"))
+        }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -130,90 +140,37 @@ class MainActivity : AppCompatActivity() {
         viewModel.send(text)
     }
 
-    private fun onDownloadClicked() {
-        // Accept the built-in token too — checking only the saved
-        // token wrongly blocked the download even though v1.0.2
-        // already falls back to BuildConfig.DEFAULT_HF_TOKEN.
-        val hasToken = !Prefs.getHfToken(this).isNullOrBlank() ||
-            BuildConfig.DEFAULT_HF_TOKEN.isNotBlank()
-        if (!hasToken) {
-            Toast.makeText(this, R.string.need_token, Toast.LENGTH_LONG).show()
-            settingsLauncher.launch(Intent(this, SettingsActivity::class.java))
-            return
-        }
-        if (!isOnWifi()) {
-            MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_MoonAI_Dialog)
-                .setMessage(R.string.wifi_warning)
-                .setPositiveButton(R.string.continue_anyway) { _, _ ->
-                    viewModel.startDownload()
-                }
-                .setNegativeButton(R.string.cancel, null)
-                .show()
-            return
-        }
-        viewModel.startDownload()
-    }
-
-    private fun isOnWifi(): Boolean {
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
-        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-    }
-
     private fun renderState(state: ChatViewModel.UiState) {
         val ready = state.status == ChatViewModel.ModelStatus.READY
+        val adding = state.status == ChatViewModel.ModelStatus.ADDING
+        val noModel = state.status == ChatViewModel.ModelStatus.NO_MODEL
+
+        // The chat input only exists once a model is loaded.
+        inputRow.visibility = if (ready) View.VISIBLE else View.GONE
         inputText.isEnabled = ready && !state.isGenerating
         sendButton.isEnabled = ready && !state.isGenerating
 
-        when (state.status) {
-            ChatViewModel.ModelStatus.NOT_DOWNLOADED -> {
-                val partial = ModelManager.downloadedBytes(this)
-                statusText.text = if (partial > 0) {
-                    val pct = ((partial * 100) / ModelManager.EXPECTED_SIZE_BYTES).toInt()
-                    "Download paused at $pct% — tap Resume"
-                } else {
-                    getString(R.string.status_not_downloaded)
-                }
-                downloadButton.text =
-                    if (partial > 0) getString(R.string.resume) else getString(R.string.download)
-                downloadButton.visibility = View.VISIBLE
-                downloadNote.visibility = View.VISIBLE
-                downloadProgress.visibility = View.GONE
-            }
-            ChatViewModel.ModelStatus.DOWNLOADING -> {
-                statusText.text = getString(R.string.status_downloading, state.downloadProgress)
-                downloadButton.visibility = View.GONE
-                downloadNote.visibility = View.GONE
-                downloadProgress.visibility = View.VISIBLE
-                downloadProgress.progress = state.downloadProgress
-            }
-            ChatViewModel.ModelStatus.SETTING_UP -> {
-                statusText.text = getString(R.string.status_setting_up, state.downloadProgress)
-                downloadButton.visibility = View.GONE
-                downloadNote.visibility = View.GONE
-                downloadProgress.visibility = View.VISIBLE
-                downloadProgress.progress = state.downloadProgress
-            }
-            ChatViewModel.ModelStatus.LOADING -> {
-                statusText.text = getString(R.string.status_loading)
-                downloadButton.visibility = View.GONE
-                downloadNote.visibility = View.GONE
-                downloadProgress.visibility = View.GONE
-            }
-            ChatViewModel.ModelStatus.READY -> {
-                statusText.text = getString(R.string.status_ready)
-                downloadButton.visibility = View.GONE
-                downloadNote.visibility = View.GONE
-                downloadProgress.visibility = View.GONE
-            }
-            ChatViewModel.ModelStatus.ERROR -> {
-                statusText.text = state.errorMessage
-                    ?: getString(R.string.status_error, "unknown error")
-                downloadButton.text = getString(R.string.download)
-                downloadButton.visibility = View.VISIBLE
-                downloadNote.visibility = View.VISIBLE
-                downloadProgress.visibility = View.GONE
-            }
+        // Big centered Add model button until a model is in place.
+        addModelPanel.visibility = if (noModel || adding) View.VISIBLE else View.GONE
+        chatList.visibility = if (noModel || adding) View.GONE else View.VISIBLE
+        addModelButton.isEnabled = !adding
+        addModelButton.text =
+            if (adding) getString(R.string.adding_model, state.addProgress)
+            else getString(R.string.add_model)
+        addProgress.visibility = if (adding) View.VISIBLE else View.GONE
+        addProgress.progress = state.addProgress
+
+        val error = state.errorMessage
+        addModelError.visibility =
+            if (noModel && !error.isNullOrBlank()) View.VISIBLE else View.GONE
+        addModelError.text = error ?: ""
+
+        statusText.text = when (state.status) {
+            ChatViewModel.ModelStatus.NO_MODEL -> getString(R.string.status_no_model)
+            ChatViewModel.ModelStatus.ADDING ->
+                getString(R.string.status_adding, state.addProgress)
+            ChatViewModel.ModelStatus.LOADING -> getString(R.string.status_loading)
+            ChatViewModel.ModelStatus.READY -> getString(R.string.status_ready)
         }
     }
 }

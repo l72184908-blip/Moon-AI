@@ -20,29 +20,53 @@
             android:textSize="12sp" />
 
         <TextView
-            android:layout_width="wrap_content"
+            android:id="@+id/modelNameText"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="Gemma 3n E2B"
+            android:text="@string/no_model_added"
             android:textColor="@color/white"
             android:textSize="18sp" />
 
         <TextView
             android:id="@+id/modelStatusText"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="Not downloaded"
+            android:text="@string/no_model_hint"
             android:textColor="@color/white_70"
             android:textSize="14sp" />
 
-        <TextView
+        <Button
+            android:id="@+id/addModelButton"
+            style="@style/Widget.MoonAI.WhiteButton"
             android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:layout_marginTop="16dp"
+            android:text="@string/add_change_model"
+            android:textSize="15sp" />
+
+        <ProgressBar
+            android:id="@+id/addProgress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="4dp"
+            android:layout_marginTop="16dp"
+            android:indeterminate="false"
+            android:max="100"
+            android:progress="0"
+            android:progressTint="@color/white"
+            android:progressBackgroundTint="@color/white_30"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/addProgressText"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="Size: about 3.4 GB. Stored on this phone only."
+            android:layout_marginTop="8dp"
             android:textColor="@color/white_70"
-            android:textSize="14sp" />
+            android:textSize="14sp"
+            android:visibility="gone" />
 
         <Button
             android:id="@+id/deleteModelButton"
@@ -63,84 +87,6 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:text="HUGGING FACE TOKEN"
-            android:textColor="@color/white_50"
-            android:textSize="12sp" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="The Gemma model needs a free Hugging Face token to download. The token stays on this phone only."
-            android:textColor="@color/white"
-            android:textSize="14sp" />
-
-        <com.google.android.material.textfield.TextInputEditText
-            android:id="@+id/tokenInput"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:background="@drawable/bg_input"
-            android:hint="hf_…"
-            android:inputType="textPassword"
-            android:paddingStart="16dp"
-            android:paddingEnd="16dp"
-            android:paddingTop="12dp"
-            android:paddingBottom="12dp"
-            android:textColor="@color/white"
-            android:textColorHint="@color/white_50"
-            android:textSize="15sp" />
-
-        <CheckBox
-            android:id="@+id/showTokenBox"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:buttonTint="@color/white"
-            android:text="@string/show_token"
-            android:textColor="@color/white" />
-
-        <Button
-            android:id="@+id/saveTokenButton"
-            style="@style/Widget.MoonAI.WhiteButton"
-            android:layout_width="wrap_content"
-            android:layout_height="44dp"
-            android:layout_marginTop="8dp"
-            android:text="Save token"
-            android:textSize="14sp" />
-
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginTop="24dp"
-            android:background="@color/outline" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="HOW TO GET A TOKEN"
-            android:textColor="@color/white_50"
-            android:textSize="12sp" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="1. Make a free account at huggingface.co\n2. Open the model page: google/gemma-3n-E2B-it-litert-lm\n3. Accept the Gemma license on that page\n4. Go to Settings → Access Tokens → Create a read token\n5. Paste the token above and save it"
-            android:textColor="@color/white"
-            android:textSize="14sp" />
-
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginTop="24dp"
-            android:background="@color/outline" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
             android:text="ABOUT"
             android:textColor="@color/white_50"
             android:textSize="12sp" />
@@ -149,7 +95,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="Moon AI runs Google\'s Gemma 3n E2B model fully offline on this phone. Chats never leave the phone. No account, no ads, no analytics."
+            android:text="Cortex runs a Google offline model (.litertlm) fully on this phone. The model is not inside the app — download one yourself (for example from Google AI Edge Gallery), then add it here. Chats never leave the phone. No account, no ads, no analytics."
             android:textColor="@color/white"
             android:textSize="14sp" />
 
@@ -157,7 +103,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:text="Moon AI 1.0"
+            android:text="Cortex 2.0"
             android:textColor="@color/white_50"
             android:textSize="12sp" />
     </LinearLayout>
