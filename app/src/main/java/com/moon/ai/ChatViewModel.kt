@@ -172,9 +172,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     list.dropLast(1) + list.last().copy(streaming = false)
                 }
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                // A failed generation leaves the user message in the
+                // native conversation with no assistant reply, so the
+                // next send would fail the chat template's role
+                // alternation check. Start a fresh native conversation
+                // so the user can simply try again.
+                try {
+                    engine.newChat()
+                } catch (_: Exception) {
+                }
                 _messages.update { list ->
                     val fallback = if (reply.isEmpty()) {
-                        "Sorry, something went wrong: ${e.message}"
+                        "Sorry, something went wrong — please try again." +
+                            (e.message?.let { detail -> " ($detail)" } ?: "")
                     } else {
                         reply.toString()
                     }

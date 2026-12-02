@@ -11,8 +11,8 @@ android {
         applicationId "com.moon.ai"
         minSdk 26
         targetSdk 34
-        versionCode 7
-        versionName "2.0"
+        versionCode 8
+        versionName "2.0.1"
 
     }
 
@@ -48,10 +48,12 @@ dependencies {
     implementation 'com.google.android.material:material:1.11.0'
 
     // LiteRT-LM — on-device LLM inference (.litertlm models added by the user).
-    // Pinned to 0.10.2 (Apr 2026 stable). latest.release resolved to
-    // 0.20.0, whose classes are Java 25 bytecode (major version 69) that
-    // AGP 8.5.2's R8 cannot dex ("Unsupported class file major version
-    // 69"). If the 0.10.2 API differs from the code, the compile error
-    // will say so — then adapt the LlmEngine calls or try 0.14.0.
-    implementation 'com.google.ai.edge.litertlm:litertlm-android:0.10.2'
+    // 0.16.1: newest release that fits this toolchain — its classes are
+    // Java 21 bytecode (major version 65, dexable by AGP 8.5.2's R8) with
+    // Kotlin metadata 2.3.0 (readable by the Kotlin 2.3.0 plugin), both
+    // verified by inspecting the AAR. 0.10.2 loaded the Gemma 3 1B int4
+    // model but failed to invoke it ("Failed to invoke the compiled
+    // model"); 0.17.0 needs a Kotlin 2.4 project and 0.20.0 ships Java 25
+    // bytecode (major version 69) that this R8 cannot dex.
+    implementation 'com.google.ai.edge.litertlm:litertlm-android:0.16.1'
 }

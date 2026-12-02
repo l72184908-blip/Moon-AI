@@ -31,9 +31,7 @@ class LlmEngine(private val context: Context) {
 
     val isReady: Boolean get() = engine != null
 
-    // NOTE: litertlm 0.10.2 has no maxOutputToken on ConversationConfig,
-    // so replies are not capped at 1024 tokens in v1 — the model stops
-    // on its own. Verified against the 0.10.2 AAR (javap).
+    // Replies are not token-capped — the model stops on its own.
     private fun buildConversationConfig() = ConversationConfig(
         systemInstruction = Contents.of(
             "You are Cortex, a helpful offline assistant. " +
@@ -59,7 +57,7 @@ class LlmEngine(private val context: Context) {
     /** Streams the reply as text chunks (one Flow emission per chunk). */
     fun sendStreaming(prompt: String): Flow<String> = flow {
         val conv = conversation ?: throw IllegalStateException("Engine is not initialized")
-        // Pass the extraContext map explicitly: in 0.10.2 there is also a
+        // Pass the extraContext map explicitly: there is also a
         // callback-based sendMessageAsync(String, MessageCallback, Map),
         // so a bare sendMessageAsync(prompt) is ambiguous. (String, Map)
         // selects the Flow overload. A Message carries Contents, whose
