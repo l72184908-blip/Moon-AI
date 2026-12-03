@@ -34,6 +34,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private val engine = LlmEngine(application)
     private var addJob: Job? = null
+    private var loadJob: Job? = null
+
+    // Settings can be opened while a reply is still generating. A
+    // model change/delete noticed then must not close or reload the
+    // native engine under the running decode; remember to refresh
+    // as soon as generation finishes instead.
+    private var refreshAfterGeneration = false
+
+    // Likewise, a refresh noticed while a model is loading is
+    // applied after that load finishes, rather than starting a
+    // second concurrent native initialize/close cycle.
+    private var refreshAfterLoad = false
 
     // Identifies the model file the engine has loaded (or tried to
     // load), so returning from Settings does not reload the same
@@ -55,8 +67,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * is not loaded yet; shows the Add model screen when none does.
      */
     fun refreshModelState() {
+        if (_uiState.value.isGenerating) {
+            refreshAfterGeneration = true
+            return
+        }
         val status = _uiState.value.status
         if (status == ModelStatus.ADDING) return
+        if (status == ModelStatus.LOADING || loadJob?.isActive == true) {
+            refreshAfterLoad = true
+            return
+        }
         val app = getApplication<Application>()
         val file = ModelManager.activeModelFile(app)
         if (file == null) {
@@ -110,13 +130,22 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun loadEngine(file: File, deleteOnFailure: Boolean) {
+        if (_uiState.value.isGenerating) {
+            refreshAfterGeneration = true
+            return
+        }
+        if (loadJob?.isActive == true) {
+            refreshAfterLoad = true
+            return
+        }
         val app = getApplication<Application>()
         val key = modelKey(file)
         loadingModelKey = key
         _uiState.update {
             it.copy(status = ModelStatus.LOADING, addProgress = 0, errorMessage = null)
         }
-        viewModelScope.launch {
+        loadJob = viewModelScope.launch {
+            var cancelled = false
             try {
                 engine.initialize(file.absolutePath)
                 loadedModelKey = key
@@ -124,7 +153,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 failedModelKey = null
                 _uiState.update { it.copy(status = ModelStatus.READY, errorMessage = null) }
             } catch (e: Exception) {
-                if (e is CancellationException) throw e
+                if (e is CancellationException) {
+                    cancelled = true
+                    throw e
+                }
                 engine.close()
                 loadedModelKey = null
                 loadingModelKey = null
@@ -146,7 +178,32 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             (e.message?.let { detail -> " ($detail)" } ?: "")
                     )
                 }
+            } finally {
+                loadJob = null
+                if (refreshAfterLoad) {
+                    refreshAfterLoad = false
+                    if (!cancelled && shouldRefreshAfterLoad()) refreshModelState()
+                }
             }
+        }
+    }
+
+    /**
+     * A refresh noticed during loading only needs to run if the
+     * model file actually changed or was deleted meanwhile. Running
+     * it unconditionally after a failed load would clear the error
+     * message that explains why the model could not load.
+     */
+    private fun shouldRefreshAfterLoad(): Boolean {
+        val app = getApplication<Application>()
+        val file = ModelManager.activeModelFile(app)
+        val status = _uiState.value.status
+        if (file == null) return status == ModelStatus.READY
+        val key = modelKey(file)
+        return when (status) {
+            ModelStatus.READY -> key != loadedModelKey
+            ModelStatus.NO_MODEL -> key != failedModelKey
+            else -> true
         }
     }
 
@@ -160,6 +217,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             val reply = StringBuilder()
+            var cancelled = false
             try {
                 engine.sendStreaming(text).collect { chunk ->
                     reply.append(chunk)
@@ -172,7 +230,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     list.dropLast(1) + list.last().copy(streaming = false)
                 }
             } catch (e: Exception) {
-                if (e is CancellationException) throw e
+                if (e is CancellationException) {
+                    cancelled = true
+                    throw e
+                }
                 // A failed generation leaves the user message in the
                 // native conversation with no assistant reply, so the
                 // next send would fail the chat template's role
@@ -193,6 +254,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } finally {
                 _uiState.update { it.copy(isGenerating = false) }
+                if (refreshAfterGeneration) {
+                    refreshAfterGeneration = false
+                    // Apply any model change/delete noticed in
+                    // Settings while this reply was generating.
+                    if (!cancelled) refreshModelState()
+                }
             }
         }
     }
@@ -206,8 +273,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        val nativeBusy = _uiState.value.isGenerating ||
+            _uiState.value.status == ModelStatus.LOADING ||
+            loadJob?.isActive == true
         addJob?.cancel()
-        engine.close()
+        loadJob?.cancel()
+        // Do not close the native engine underneath a running decode
+        // or initialize; that concurrent close is itself a crash
+        // risk. In that rare teardown case the process is going away
+        // and reclaims the native resources.
+        if (!nativeBusy) engine.close()
         super.onCleared()
     }
 }
