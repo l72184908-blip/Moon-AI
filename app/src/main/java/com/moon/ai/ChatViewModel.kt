@@ -115,7 +115,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 _uiState.update { it.copy(addProgress = 100) }
                 loadEngine(file, deleteOnFailure = true)
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 if (e is CancellationException) throw e
                 // Stay on the Add model screen with a clear message.
                 _uiState.update {
@@ -152,7 +152,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 loadingModelKey = null
                 failedModelKey = null
                 _uiState.update { it.copy(status = ModelStatus.READY, errorMessage = null) }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 if (e is CancellationException) {
                     cancelled = true
                     throw e
@@ -216,20 +216,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(isGenerating = true) }
 
         viewModelScope.launch {
-            val reply = StringBuilder()
             var cancelled = false
             try {
-                engine.sendStreaming(text).collect { chunk ->
-                    reply.append(chunk)
-                    val full = reply.toString()
-                    _messages.update { list ->
-                        list.dropLast(1) + list.last().copy(text = full)
-                    }
+                // The engine accumulates native callback chunks off
+                // the UI thread and returns one full reply. Updating
+                // the RecyclerView once avoids per-token DiffUtil
+                // work in the generation path.
+                val full = engine.send(text)
+                val replyText = full.ifBlank {
+                    "Sorry, something went wrong — please try again."
                 }
                 _messages.update { list ->
-                    list.dropLast(1) + list.last().copy(streaming = false)
+                    list.dropLast(1) + list.last().copy(text = replyText, streaming = false)
                 }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 if (e is CancellationException) {
                     cancelled = true
                     throw e
@@ -241,15 +241,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 // so the user can simply try again.
                 try {
                     engine.newChat()
-                } catch (_: Exception) {
+                } catch (_: Throwable) {
                 }
                 _messages.update { list ->
-                    val fallback = if (reply.isEmpty()) {
-                        "Sorry, something went wrong — please try again." +
-                            (e.message?.let { detail -> " ($detail)" } ?: "")
-                    } else {
-                        reply.toString()
-                    }
+                    val fallback = "Sorry, something went wrong — please try again." +
+                        (e.message?.let { detail -> " ($detail)" } ?: "")
                     list.dropLast(1) + list.last().copy(text = fallback, streaming = false)
                 }
             } finally {

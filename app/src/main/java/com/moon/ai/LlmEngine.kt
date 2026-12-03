@@ -3,37 +3,43 @@ package com.moon.ai
 import android.content.Context
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Content
-import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
-import com.google.ai.edge.litertlm.SamplerConfig
+import com.google.ai.edge.litertlm.Message
+import com.google.ai.edge.litertlm.MessageCallback
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
 /**
- * Thin wrapper around the LiteRT-LM Kotlin API (verified against the
- * litertlm-android 0.16.1 AAR with javap).
+ * Thin wrapper around the LiteRT-LM Kotlin API.
  *
- * Backend is CPU on purpose: it works on every phone, including the
- * user's MediaTek device. GPU is faster on some phones but fails on
- * others; CPU + XNNPACK is the safe default.
+ * API verified by downloading litertlm-android 0.19.1 and inspecting
+ * its classes with javap: Conversation has blocking
+ * sendMessage(String), callback sendMessageAsync(String,
+ * MessageCallback), Flow sendMessageAsync(String), cancelProcess(),
+ * and close(). This build deliberately uses the callback API and
+ * accumulates the reply off the UI thread, then updates the chat UI
+ * once with the full reply. That avoids the Flow streaming path and
+ * avoids RecyclerView/DiffUtil work for every token.
  *
- * Stability limits for a budget phone:
- * - maxNumTokens is capped at 2048 instead of using the model's
- *   maximum context/KV-cache size. This is still above the Gemma 3
- *   1B prefill signature sizes and is plenty for normal short chats.
- * - CPU inference is capped at four threads instead of letting the
- *   native runtime choose an unbounded/default thread pool.
- * - Replies are capped at 512 output tokens so one decode cannot run
- *   away and fill the context window.
- * - The native conversation is reset before the estimated history
- *   plus the next prompt passes 1024 tokens, leaving about half of
- *   the 2048-token window for the reply and template overhead. The
+ * Stability choices for the user's ekv4096 Gemma 3 1B model:
+ * - maxNumTokens matches the model's ekv4096 KV-cache size. The
+ *   crash happened both with the runtime default and with 2048, so
+ *   matching the model is more correct than undersizing it.
+ * - CPU inference is fixed at two threads.
+ * - No system instruction and no sampler config are supplied; the
+ *   model/runtime defaults are used.
+ * - Replies are capped at 384 output tokens.
+ * - The native conversation is reset before estimated history plus
+ *   the next prompt passes 3072 tokens, leaving headroom inside the
+ *   4096-token window for the reply and template overhead. The
  *   visible UI message list is not changed by this reset.
  */
 class LlmEngine(private val context: Context) {
@@ -47,23 +53,41 @@ class LlmEngine(private val context: Context) {
     @Volatile
     private var estimatedContextTokens: Int = INITIAL_CONTEXT_TOKENS
 
+    @Volatile
+    private var modelName: String? = null
+
+    @Volatile
+    private var modelBytes: Long = 0L
+
     val isReady: Boolean get() = engine != null && conversation != null
 
     private fun buildConversationConfig() = ConversationConfig(
-        systemInstruction = Contents.of(
-            "You are Cortex, a helpful offline assistant. " +
-                "Answer clearly and concisely."
-        ),
-        samplerConfig = SamplerConfig(topK = 40, topP = 0.95, temperature = 0.7),
+        // Minimal config on purpose: systemInstruction and
+        // samplerConfig are omitted (null defaults in the AAR), so
+        // the model/runtime defaults apply.
         maxOutputToken = MAX_OUTPUT_TOKENS
     )
 
     /** Loads the model. Slow (seconds) — always call off the main thread. */
     suspend fun initialize(modelPath: String) = withContext(Dispatchers.Default) {
         close()
+        val modelFile = File(modelPath)
+        modelName = modelFile.name
+        modelBytes = try {
+            modelFile.length()
+        } catch (_: Throwable) {
+            0L
+        }
+        GenerationLog.record(
+            context = context,
+            stage = "load_start",
+            modelName = modelName,
+            modelBytes = modelBytes
+        )
+
         val config = EngineConfig(
             modelPath = modelPath,
-            backend = Backend.CPU(threadCount = cpuThreadCount()),
+            backend = Backend.CPU(threadCount = CPU_THREAD_COUNT),
             maxNumTokens = MAX_NUM_TOKENS,
             cacheDir = context.cacheDir.path
         )
@@ -77,20 +101,36 @@ class LlmEngine(private val context: Context) {
             engine = newEngine
             conversation = newConversation
             estimatedContextTokens = INITIAL_CONTEXT_TOKENS
+            GenerationLog.record(
+                context = context,
+                stage = "load_ready",
+                modelName = modelName,
+                modelBytes = modelBytes
+            )
         } catch (t: Throwable) {
             engine = null
             conversation = null
             estimatedContextTokens = INITIAL_CONTEXT_TOKENS
             try {
                 newEngine.close()
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
             }
+            GenerationLog.record(
+                context = context,
+                stage = "load_error",
+                modelName = modelName,
+                modelBytes = modelBytes,
+                errorType = t.javaClass.simpleName
+            )
             throw t
         }
     }
 
-    /** Streams the reply as text chunks (one Flow emission per chunk). */
-    fun sendStreaming(prompt: String): Flow<String> = flow {
+    /**
+     * Generates one full reply. Native callbacks accumulate text in
+     * memory; the caller updates the UI once when this returns.
+     */
+    suspend fun send(prompt: String): String = withContext(Dispatchers.Default) {
         val promptTokens = estimateTokens(prompt)
         if (estimatedContextTokens > INITIAL_CONTEXT_TOKENS &&
             estimatedContextTokens + promptTokens > RESET_CONTEXT_TOKENS
@@ -103,33 +143,146 @@ class LlmEngine(private val context: Context) {
         }
 
         val conv = conversation ?: throw IllegalStateException("Engine is not initialized")
-        var replyChars = 0
-        try {
-            // Pass the extraContext map explicitly: there is also a
-            // callback-based sendMessageAsync(String, MessageCallback, Map),
-            // so a bare sendMessageAsync(prompt) is ambiguous. (String, Map)
-            // selects the Flow overload. A Message carries Contents, whose
-            // list holds Content.Text parts — join them for the chunk text.
-            conv.sendMessageAsync(prompt, emptyMap<String, Any>()).collect { message ->
-                val text = message.contents.contents
-                    .filterIsInstance<Content.Text>()
-                    .joinToString("") { it.text }
-                if (text.isNotEmpty()) {
-                    replyChars += text.length
-                    emit(text)
+        GenerationLog.record(
+            context = context,
+            stage = "send_start",
+            modelName = modelName,
+            modelBytes = modelBytes,
+            promptChars = prompt.length
+        )
+
+        suspendCancellableCoroutine { continuation ->
+            val finished = AtomicBoolean(false)
+            val reply = StringBuilder()
+            var outputChunks = 0
+            var replyChars = 0
+
+            fun snapshot(): Pair<Int, Int> = synchronized(reply) {
+                outputChunks to replyChars
+            }
+
+            fun fail(t: Throwable, stage: String) {
+                if (!finished.compareAndSet(false, true)) return
+                estimatedContextTokens = RESET_CONTEXT_TOKENS + 1
+                val (chunks, chars) = snapshot()
+                GenerationLog.record(
+                    context = context,
+                    stage = stage,
+                    modelName = modelName,
+                    modelBytes = modelBytes,
+                    promptChars = prompt.length,
+                    replyChars = chars,
+                    outputChunks = chunks,
+                    errorType = t.javaClass.simpleName
+                )
+                if (continuation.isActive) {
+                    continuation.resumeWithException(t)
                 }
             }
-            estimatedContextTokens += promptTokens +
-                estimateTokens(replyChars) +
-                TURN_OVERHEAD_TOKENS
-        } catch (t: Throwable) {
-            // A failed/cancelled decode can leave partial native
-            // history behind. Force the next send to reset first;
-            // ChatViewModel also resets after a normal failure.
-            estimatedContextTokens = RESET_CONTEXT_TOKENS + 1
-            throw t
+
+            continuation.invokeOnCancellation {
+                if (finished.compareAndSet(false, true)) {
+                    estimatedContextTokens = RESET_CONTEXT_TOKENS + 1
+                    val (chunks, chars) = snapshot()
+                    GenerationLog.record(
+                        context = context,
+                        stage = "send_cancelled",
+                        modelName = modelName,
+                        modelBytes = modelBytes,
+                        promptChars = prompt.length,
+                        replyChars = chars,
+                        outputChunks = chunks
+                    )
+                }
+                try {
+                    conv.cancelProcess()
+                } catch (_: Throwable) {
+                }
+            }
+
+            val callback = object : MessageCallback {
+                override fun onMessage(message: Message) {
+                    val text = try {
+                        message.contents.contents
+                            .filterIsInstance<Content.Text>()
+                            .joinToString("") { it.text }
+                    } catch (t: Throwable) {
+                        fail(t, "send_error")
+                        return
+                    }
+                    if (text.isEmpty()) return
+
+                    val chunks: Int
+                    val chars: Int
+                    synchronized(reply) {
+                        reply.append(text)
+                        outputChunks += 1
+                        replyChars += text.length
+                        chunks = outputChunks
+                        chars = replyChars
+                    }
+
+                    when {
+                        chunks == 1 -> GenerationLog.record(
+                            context = context,
+                            stage = "first_output",
+                            modelName = modelName,
+                            modelBytes = modelBytes,
+                            promptChars = prompt.length,
+                            replyChars = chars,
+                            outputChunks = chunks
+                        )
+                        chunks % BREADCRUMB_EVERY_CHUNKS == 0 -> GenerationLog.record(
+                            context = context,
+                            stage = "output_progress",
+                            modelName = modelName,
+                            modelBytes = modelBytes,
+                            promptChars = prompt.length,
+                            replyChars = chars,
+                            outputChunks = chunks
+                        )
+                    }
+                }
+
+                override fun onDone() {
+                    if (!finished.compareAndSet(false, true)) return
+                    val full: String
+                    val chunks: Int
+                    val chars: Int
+                    synchronized(reply) {
+                        full = reply.toString()
+                        chunks = outputChunks
+                        chars = replyChars
+                    }
+                    estimatedContextTokens += promptTokens +
+                        estimateTokens(chars) +
+                        TURN_OVERHEAD_TOKENS
+                    GenerationLog.record(
+                        context = context,
+                        stage = "complete",
+                        modelName = modelName,
+                        modelBytes = modelBytes,
+                        promptChars = prompt.length,
+                        replyChars = chars,
+                        outputChunks = chunks
+                    )
+                    if (continuation.isActive) {
+                        continuation.resume(full)
+                    }
+                }
+
+                override fun onError(t: Throwable) {
+                    fail(t, "send_error")
+                }
+            }
+
+            try {
+                conv.sendMessageAsync(prompt, callback)
+            } catch (t: Throwable) {
+                fail(t, "send_setup_error")
+            }
         }
-    }.flowOn(Dispatchers.Default)
+    }
 
     /**
      * Starts a fresh conversation (clears the model's memory of the chat).
@@ -143,13 +296,13 @@ class LlmEngine(private val context: Context) {
         estimatedContextTokens = INITIAL_CONTEXT_TOKENS
         try {
             oldConversation?.close()
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
         if (currentEngine == null) return false
         return try {
             conversation = currentEngine.createConversation(buildConversationConfig())
             true
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             conversation = null
             false
         }
@@ -163,18 +316,17 @@ class LlmEngine(private val context: Context) {
         conversation = null
         engine = null
         estimatedContextTokens = INITIAL_CONTEXT_TOKENS
+        modelName = null
+        modelBytes = 0L
         try {
             oldConversation?.close()
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
         try {
             oldEngine?.close()
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
     }
-
-    private fun cpuThreadCount(): Int =
-        minOf(MAX_CPU_THREADS, Runtime.getRuntime().availableProcessors().coerceAtLeast(1))
 
     private fun estimateTokens(text: String): Int = estimateTokens(text.length)
 
@@ -187,19 +339,21 @@ class LlmEngine(private val context: Context) {
     private fun estimateTokens(charCount: Int): Int = (charCount + 1) / 2
 
     private companion object {
-        const val MAX_NUM_TOKENS = 2048
-        const val MAX_OUTPUT_TOKENS = 512
-        const val MAX_CPU_THREADS = 4
+        // Matches the user's Gemma3-1B-IT ekv4096 model KV cache.
+        const val MAX_NUM_TOKENS = 4096
+        const val MAX_OUTPUT_TOKENS = 384
+        const val CPU_THREAD_COUNT = 2
+        const val BREADCRUMB_EVERY_CHUNKS = 10
 
-        // Approximate system-instruction/template cost in a fresh
-        // native conversation.
-        const val INITIAL_CONTEXT_TOKENS = 32
+        // Approximate template cost in a fresh native conversation.
+        // No system instruction is supplied in this build.
+        const val INITIAL_CONTEXT_TOKENS = 16
 
         // Reset before estimated history + next prompt passes this.
-        // With a 2048-token window and a 512-token output cap, this
-        // leaves roughly 1024 tokens of headroom for the reply,
+        // With a 4096-token window and a 384-token output cap, this
+        // leaves about 1024 tokens of headroom for the reply,
         // template markers, and estimation error.
-        const val RESET_CONTEXT_TOKENS = 1024
+        const val RESET_CONTEXT_TOKENS = 3072
 
         // Role/template markers for one completed user+model turn.
         const val TURN_OVERHEAD_TOKENS = 24

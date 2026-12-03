@@ -7,7 +7,8 @@ downloads nothing.
 
 - Pure black theme (#000000) with white text throughout.
 - English-only UI.
-- Chat with streaming replies and clear-chat.
+- Chat with clear-chat. Replies are generated on-device and shown
+  when complete.
 - No model is bundled in the APK, so the app stays small.
 
 ## Adding a model
@@ -21,7 +22,9 @@ downloads nothing.
 
 Settings shows the current model name and size, and has
 **Add / change model** (adding a new model deletes the old one) and
-**Delete model**.
+**Delete model**. It also shows a short **Last generation**
+diagnostic status (stage, model name/size, prompt/reply lengths and
+output chunk count only — never prompt or reply content).
 
 ## Building (GitHub Actions)
 

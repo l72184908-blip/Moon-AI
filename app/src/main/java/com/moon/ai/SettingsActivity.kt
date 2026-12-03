@@ -18,6 +18,7 @@ class SettingsActivity : AppCompatActivity() {
 
     private lateinit var modelNameText: TextView
     private lateinit var modelStatusText: TextView
+    private lateinit var lastGenerationText: TextView
     private lateinit var addModelButton: Button
     private lateinit var deleteModelButton: Button
     private lateinit var addProgress: ProgressBar
@@ -38,6 +39,7 @@ class SettingsActivity : AppCompatActivity() {
 
         modelNameText = findViewById(R.id.modelNameText)
         modelStatusText = findViewById(R.id.modelStatusText)
+        lastGenerationText = findViewById(R.id.lastGenerationText)
         addModelButton = findViewById(R.id.addModelButton)
         deleteModelButton = findViewById(R.id.deleteModelButton)
         addProgress = findViewById(R.id.addProgress)
@@ -98,7 +100,7 @@ class SettingsActivity : AppCompatActivity() {
                     this@SettingsActivity, R.string.model_added, Toast.LENGTH_SHORT
                 ).show()
                 setResult(RESULT_OK)
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 if (e is CancellationException) throw e
                 Toast.makeText(
                     this@SettingsActivity,
@@ -128,6 +130,15 @@ class SettingsActivity : AppCompatActivity() {
                 ModelManager.formatSize(file.length())
             )
             deleteModelButton.isEnabled = !adding
+        }
+
+        val lastGeneration = GenerationLog.read(this)
+        if (lastGeneration.isNullOrBlank()) {
+            lastGenerationText.visibility = View.GONE
+            lastGenerationText.text = ""
+        } else {
+            lastGenerationText.visibility = View.VISIBLE
+            lastGenerationText.text = "Last generation\n$lastGeneration"
         }
     }
 

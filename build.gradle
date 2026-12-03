@@ -2,12 +2,11 @@
 // Top-level build file. Mirrors the proven Moon-Chat Gradle setup.
 plugins {
     id 'com.android.application' version '8.5.2' apply false
-    // Kotlin 2.3.0: litertlm-android (0.10.2 through 0.16.1) ships Kotlin
-    // metadata 2.3.0 and pulls kotlin-stdlib/reflect 2.2.21 (metadata
-    // 2.2.0), which the old 2.0.21 compiler could not read ("binary
-    // old 2.0.21 compiler could not read ("binary version of its metadata
-    // is 2.2.0/2.3.0, expected version is 2.0.0"). Per Kotlin's official
-    // compatibility table, KGP 2.3.0 supports AGP 8.2.2-8.13.0 and Gradle
-    // 7.6.3-9.0.0, so it fits this AGP 8.5.2 + Gradle 8.7 setup.
-    id 'org.jetbrains.kotlin.android' version '2.3.0' apply false
+    // Kotlin 2.4.21: litertlm-android 0.17.1-0.19.1 ship Kotlin
+    // metadata 2.4.0, which the previous Kotlin 2.3.0 compiler cannot
+    // read. Per Kotlin's official compatibility table, KGP
+    // 2.4.20-2.4.21 supports Gradle 7.6.3-9.7.0 and AGP
+    // 8.5.2-9.3.1, so it fits this AGP 8.5.2 + Gradle 8.7 setup
+    // without a larger toolchain migration.
+    id 'org.jetbrains.kotlin.android' version '2.4.21' apply false
 }
