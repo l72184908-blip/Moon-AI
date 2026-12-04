@@ -8,11 +8,21 @@
     android:paddingTop="4dp"
     android:paddingBottom="4dp">
 
+    <ImageView
+        android:id="@+id/messageImage"
+        android:layout_width="220dp"
+        android:layout_height="220dp"
+        android:layout_marginStart="64dp"
+        android:contentDescription="@string/attach_image"
+        android:scaleType="centerCrop"
+        android:visibility="gone" />
+
     <TextView
         android:id="@+id/messageText"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginStart="64dp"
+        android:layout_marginTop="6dp"
         android:background="@drawable/bg_user_bubble"
         android:paddingStart="14dp"
         android:paddingEnd="14dp"

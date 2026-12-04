@@ -1,6 +1,7 @@
 package com.moon.ai
 
 import android.app.Application
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -205,12 +206,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun send(prompt: String) {
+    fun send(prompt: String, image: Bitmap? = null, imageJpeg: ByteArray? = null) {
         val text = prompt.trim()
-        if (text.isEmpty()) return
+        if (text.isEmpty() && imageJpeg == null) return
         if (_uiState.value.status != ModelStatus.READY || _uiState.value.isGenerating) return
+        // Image with no typed question still needs a text part for
+        // most multimodal chat templates.
+        val effectivePrompt = text.ifEmpty { "Describe this image." }
 
-        _messages.update { it + ChatMessage(Role.USER, text) + ChatMessage(Role.MODEL, "", streaming = true) }
+        _messages.update {
+            it + ChatMessage(Role.USER, text, image = image) +
+                ChatMessage(Role.MODEL, "", streaming = true)
+        }
         _uiState.update { it.copy(isGenerating = true) }
 
         viewModelScope.launch {
@@ -220,7 +227,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 // the UI thread and returns one full reply. Updating
                 // the RecyclerView once avoids per-token DiffUtil
                 // work in the generation path.
-                val full = engine.send(text)
+                val full = engine.send(effectivePrompt, imageJpeg)
                 val replyText = full.ifBlank {
                     "Sorry, something went wrong — please try again."
                 }

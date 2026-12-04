@@ -3,6 +3,7 @@ package com.moon.ai
 import android.content.Context
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Content
+import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
@@ -85,15 +86,39 @@ class LlmEngine(private val context: Context) {
             modelBytes = modelBytes
         )
 
-        val config = EngineConfig(
-            modelPath = modelPath,
-            backend = Backend.CPU(threadCount = CPU_THREAD_COUNT),
-            maxNumTokens = MAX_NUM_TOKENS,
-            cacheDir = context.cacheDir.path
+        // Try with a vision backend first so multimodal models can
+        // analyze attached images (API verified in the 0.19.1 AAR:
+        // EngineConfig.visionBackend / maxNumImages). If this model
+        // cannot initialize that way (e.g. text-only), fall back to
+        // the exact previous text-only config.
+        var newEngine = Engine(
+            EngineConfig(
+                modelPath = modelPath,
+                backend = Backend.CPU(threadCount = CPU_THREAD_COUNT),
+                visionBackend = Backend.CPU(threadCount = CPU_THREAD_COUNT),
+                maxNumTokens = MAX_NUM_TOKENS,
+                maxNumImages = 1,
+                cacheDir = context.cacheDir.path
+            )
         )
-        val newEngine = Engine(config)
         try {
-            newEngine.initialize()
+            try {
+                newEngine.initialize()
+            } catch (visionError: Throwable) {
+                try {
+                    newEngine.close()
+                } catch (_: Throwable) {
+                }
+                newEngine = Engine(
+                    EngineConfig(
+                        modelPath = modelPath,
+                        backend = Backend.CPU(threadCount = CPU_THREAD_COUNT),
+                        maxNumTokens = MAX_NUM_TOKENS,
+                        cacheDir = context.cacheDir.path
+                    )
+                )
+                newEngine.initialize()
+            }
             val newConversation = newEngine.createConversation(buildConversationConfig())
             // Publish only after both native objects exist. If either
             // step fails, the partially created engine is closed below
@@ -130,8 +155,11 @@ class LlmEngine(private val context: Context) {
      * Generates one full reply. Native callbacks accumulate text in
      * memory; the caller updates the UI once when this returns.
      */
-    suspend fun send(prompt: String): String = withContext(Dispatchers.Default) {
-        val promptTokens = estimateTokens(prompt)
+    suspend fun send(prompt: String, imageJpeg: ByteArray? = null): String =
+        withContext(Dispatchers.Default) {
+        // An image occupies a few hundred vision tokens in context.
+        val promptTokens = estimateTokens(prompt) +
+            if (imageJpeg != null) IMAGE_TOKEN_ESTIMATE else 0
         if (estimatedContextTokens > INITIAL_CONTEXT_TOKENS &&
             estimatedContextTokens + promptTokens > RESET_CONTEXT_TOKENS
         ) {
@@ -277,7 +305,17 @@ class LlmEngine(private val context: Context) {
             }
 
             try {
-                conv.sendMessageAsync(prompt, callback)
+                if (imageJpeg != null) {
+                    // Verified 0.19.1 API: Contents.of(Content...),
+                    // Content.ImageBytes(ByteArray), Content.Text,
+                    // Conversation.sendMessageAsync(Contents, callback).
+                    conv.sendMessageAsync(
+                        Contents.of(Content.ImageBytes(imageJpeg), Content.Text(prompt)),
+                        callback
+                    )
+                } else {
+                    conv.sendMessageAsync(prompt, callback)
+                }
             } catch (t: Throwable) {
                 fail(t, "send_setup_error")
             }
@@ -357,5 +395,8 @@ class LlmEngine(private val context: Context) {
 
         // Role/template markers for one completed user+model turn.
         const val TURN_OVERHEAD_TOKENS = 24
+
+        // Rough vision-token cost of one attached image.
+        const val IMAGE_TOKEN_ESTIMATE = 512
     }
 }

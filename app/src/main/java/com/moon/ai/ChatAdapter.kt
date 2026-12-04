@@ -3,6 +3,7 @@ package com.moon.ai
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
@@ -42,8 +43,17 @@ class ChatAdapter : ListAdapter<ChatMessage, RecyclerView.ViewHolder>(DIFF) {
 
     private class UserViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
         private val textView: TextView = itemView.findViewById(R.id.messageText)
+        private val imageView: ImageView = itemView.findViewById(R.id.messageImage)
         fun bind(message: ChatMessage) {
             textView.text = message.text
+            textView.visibility = if (message.text.isBlank()) View.GONE else View.VISIBLE
+            if (message.image != null) {
+                imageView.setImageBitmap(message.image)
+                imageView.visibility = View.VISIBLE
+            } else {
+                imageView.setImageBitmap(null)
+                imageView.visibility = View.GONE
+            }
         }
     }
 
