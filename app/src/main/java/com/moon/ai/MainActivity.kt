@@ -84,9 +84,8 @@ class MainActivity : AppCompatActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
                     viewModel.messages.collect { messages ->
-                        val atBottom = isAtBottom()
                         adapter.submitList(messages.toList()) {
-                            if (atBottom || messages.isNotEmpty()) {
+                            if (messages.isNotEmpty()) {
                                 chatList.scrollToPosition(messages.size - 1)
                             }
                         }
@@ -121,12 +120,6 @@ class MainActivity : AppCompatActivity() {
             }
             else -> super.onOptionsItemSelected(item)
         }
-    }
-
-    private fun isAtBottom(): Boolean {
-        val manager = chatList.layoutManager as? LinearLayoutManager ?: return true
-        val lastVisible = manager.findLastCompletelyVisibleItemPosition()
-        return lastVisible == adapter.itemCount - 1 || adapter.itemCount == 0
     }
 
     private fun trySend() {

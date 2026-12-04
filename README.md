@@ -18,7 +18,7 @@ downloads nothing.
 2. Open Cortex and tap **Add model** in the middle of the screen.
 3. Pick the .litertlm file in the phone's file picker. Cortex copies
    it into its own storage (progress is shown), then loads it.
-4. When the status says "Model ready — fully offline", just chat.
+4. When the status says "Ready", just chat.
 
 Settings shows the current model name and size, and has
 **Add / change model** (adding a new model deletes the old one) and

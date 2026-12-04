@@ -113,7 +113,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:text="Cortex 2.0.3"
+            android:text="Cortex 2.0.4"
             android:textColor="@color/white_50"
             android:textSize="12sp" />
     </LinearLayout>

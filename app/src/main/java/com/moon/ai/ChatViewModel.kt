@@ -27,9 +27,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow(UiState())
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
 
-    private val _messages = MutableStateFlow<List<ChatMessage>>(
-        listOf(ChatMessage(Role.MODEL, application.getString(R.string.welcome)))
-    )
+    private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
 
     private val engine = LlmEngine(application)
@@ -263,9 +261,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun clearChat() {
         if (_uiState.value.isGenerating) return
         engine.newChat()
-        _messages.value = listOf(
-            ChatMessage(Role.MODEL, getApplication<Application>().getString(R.string.welcome))
-        )
+        _messages.value = emptyList()
     }
 
     override fun onCleared() {
